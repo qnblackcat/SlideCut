@@ -1,6 +1,6 @@
-# THEOS_DEVICE_IP = 192.168.1.15
 TARGET := iphone:clang:16.5:14.0
 ARCHS := arm64 arm64e
+INSTALL_TARGET_PROCESSES = SpringBoard
 
 include $(THEOS)/makefiles/common.mk
 
