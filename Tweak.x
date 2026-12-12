@@ -1,100 +1,9 @@
 // SlideCutPlus — touch the space key, slide to a letter, release → editing shortcut.
 // Clean-room rewrite of SlideCut (r_plus) targeting iOS 15+.
 
-#import <UIKit/UIKit.h>
-#import <objc/message.h>
-#import <objc/runtime.h>
-
-#pragma mark - Private interfaces
-
-@interface UIKBTree : NSObject
-- (NSString *)name;
-- (NSString *)unhashedName;
-- (NSString *)representedString;
-- (NSString *)displayString;
-- (NSString *)variantDisplayString;
-- (NSDictionary *)properties;
-@end
-
-@interface UIKBTouchState : NSObject
-+ (instancetype)touchStateForTouchUUID:(NSUUID *)uuid withTimestamp:(NSTimeInterval)timestamp phase:(UITouchPhase)phase location:(CGPoint)location pathIndex:(unsigned char)pathIndex inView:(UIView *)view;
-- (NSUUID *)touchUUID;
-- (NSUInteger)tapCount;
-- (NSTimeInterval)timestamp;
-- (NSUInteger)pathIndex;
-- (CGPoint)locationInView:(UIView *)view;
-@end
-
-@interface UIKeyboardTaskExecutionContext : NSObject
-@end
-
-@interface UIKeyboardLayoutStar : UIView
-- (UIKBTree *)keyHitTest:(CGPoint)point;
-- (void)touchCancelled:(UIKBTouchState *)touch executionContext:(UIKeyboardTaskExecutionContext *)context;
-@end
-
-@interface UIKBInputDelegateManager : NSObject
-- (void)insertText:(NSString *)text;
-@end
-
-@interface UIKeyboardImpl : UIView
-+ (instancetype)sharedInstance;
-+ (instancetype)activeInstance;
-- (id)delegateAsResponder;
-- (id)inputDelegate;
-- (UIKBInputDelegateManager *)inputDelegateManager;
-- (void)deleteBackward;
-- (void)insertText:(NSString *)text;
-@end
-
-@interface UIFieldEditor : UIView
-+ (instancetype)sharedFieldEditor;
-- (void)revealSelection;
-@end
-
-@interface UIResponder (SlideCutPlusPrivate)
-- (void)executeEditCommandWithCallback:(NSString *)command;  // WKContentView
-- (NSString *)selectedText;                                   // WKContentView
-- (void)selectWordBackward;
-- (void)scrollSelectionToVisible:(BOOL)animated;
-- (void)_define:(id)term;
-- (void)_translate:(id)sender;
-- (void)_moveLeft:(BOOL)extending withHistory:(id)history;
-- (void)_moveRight:(BOOL)extending withHistory:(id)history;
-- (void)_moveUp:(BOOL)extending withHistory:(id)history;
-- (void)_moveDown:(BOOL)extending withHistory:(id)history;
-- (void)_moveToStartOfLine:(BOOL)extending withHistory:(id)history;
-- (void)_moveToEndOfLine:(BOOL)extending withHistory:(id)history;
-- (void)_moveToStartOfWord:(BOOL)extending withHistory:(id)history;
-- (void)_moveToEndOfWord:(BOOL)extending withHistory:(id)history;
-- (void)_moveToStartOfDocument:(BOOL)extending withHistory:(id)history;
-- (void)_moveToEndOfDocument:(BOOL)extending withHistory:(id)history;
-@end
+#import "Tweak.h"
 
 #pragma mark - State
-
-typedef NS_ENUM(NSInteger, SCPAction) {
-    SCPActionNone = 0,
-    SCPActionCut,
-    SCPActionCopy,
-    SCPActionPaste,
-    SCPActionSelectAll,
-    SCPActionUndo,
-    SCPActionRedo,
-    SCPActionLineStart,
-    SCPActionLineEnd,
-    SCPActionDocumentStart,
-    SCPActionDocumentEnd,
-    SCPActionSelectWord,
-    SCPActionMoveLeft,
-    SCPActionMoveDown,
-    SCPActionMoveUp,
-    SCPActionMoveRight,
-    SCPActionTranslate,
-    SCPActionPreviousWord,
-    SCPActionNextWord,
-    SCPActionDeleteWord,
-};
 
 static NSDictionary<NSString *, NSNumber *> *SCPKeyMap;
 
@@ -105,22 +14,20 @@ static NSMutableSet<NSUUID *> *gSpaceTouches;
 
 static BOOL SCPIsSpaceKey(UIKBTree *key) {
     if (!key) return NO;
-    NSString *name = [key respondsToSelector:@selector(unhashedName)] ? [key unhashedName] : [key name];
+    NSString *name = [key unhashedName];
     if ([name isEqualToString:@"Space-Key"] || [name isEqualToString:@"Unlabeled-Space-Key"]) return YES;
-    return [key respondsToSelector:@selector(representedString)] && [[key representedString] isEqualToString:@" "];
+    return [[key representedString] isEqualToString:@" "];
 }
 
 static SCPAction SCPActionForKey(UIKBTree *key) {
     if (!key || SCPIsSpaceKey(key)) return SCPActionNone;
 
     NSMutableArray<NSString *> *candidates = [NSMutableArray array];
-    if ([key respondsToSelector:@selector(representedString)] && [key representedString]) [candidates addObject:[key representedString]];
-    if ([key respondsToSelector:@selector(variantDisplayString)] && [key variantDisplayString]) [candidates addObject:[key variantDisplayString]];
-    if ([key respondsToSelector:@selector(displayString)] && [key displayString]) [candidates addObject:[key displayString]];
-    if ([key respondsToSelector:@selector(properties)]) {
-        id represented = [key properties][@"KBrepresentedString"];
-        if ([represented isKindOfClass:[NSString class]]) [candidates addObject:represented];
-    }
+    if ([key representedString]) [candidates addObject:[key representedString]];
+    if ([key variantDisplayString]) [candidates addObject:[key variantDisplayString]];
+    if ([key displayString]) [candidates addObject:[key displayString]];
+    id represented = [key properties][@"KBrepresentedString"];
+    if ([represented isKindOfClass:[NSString class]]) [candidates addObject:represented];
 
     for (NSString *candidate in candidates) {
         NSNumber *action = SCPKeyMap[candidate.lowercaseString];
@@ -132,25 +39,15 @@ static SCPAction SCPActionForKey(UIKBTree *key) {
 #pragma mark - Text helpers
 
 static UIKeyboardImpl *SCPKeyboardImpl(void) {
-    Class cls = objc_getClass("UIKeyboardImpl");
-    if ([cls respondsToSelector:@selector(activeInstance)]) {
-        UIKeyboardImpl *impl = [cls activeInstance];
-        if (impl) return impl;
-    }
-    return [cls sharedInstance];
+    return [%c(UIKeyboardImpl) activeInstance] ?: [%c(UIKeyboardImpl) sharedInstance];
 }
 
 static id SCPDelegate(UIKeyboardImpl *impl) {
-    id delegate = nil;
-    if ([impl respondsToSelector:@selector(delegateAsResponder)]) delegate = [impl delegateAsResponder];
-    if (!delegate && [impl respondsToSelector:@selector(inputDelegate)]) delegate = [impl inputDelegate];
-    return delegate;
+    return [impl delegateAsResponder] ?: [impl inputDelegate];
 }
 
 static BOOL SCPIsWebView(id delegate) {
-    static Class wkContentView;
-    if (!wkContentView) wkContentView = objc_getClass("WKContentView");
-    return wkContentView && [delegate isKindOfClass:wkContentView];
+    return [delegate isKindOfClass:%c(WKContentView)];
 }
 
 static BOOL SCPWebCommand(id delegate, NSString *command) {
@@ -160,9 +57,9 @@ static BOOL SCPWebCommand(id delegate, NSString *command) {
 }
 
 // WebCore editing command, falling back to the private UITextInput `_move…:withHistory:` method.
-static void SCPWebMove(id delegate, NSString *command, SEL fallback) {
+static void SCPWebMove(id delegate, NSString *command, SEL fallback, void (^move)(void)) {
     if (SCPWebCommand(delegate, command)) return;
-    if ([delegate respondsToSelector:fallback]) ((void (*)(id, SEL, BOOL, id))objc_msgSend)(delegate, fallback, NO, nil);
+    if ([delegate respondsToSelector:fallback]) move();
 }
 
 // Letters (including Vietnamese with combining marks), digits and underscore.
@@ -179,7 +76,7 @@ static NSCharacterSet *SCPWordCharacters(void) {
 }
 
 static BOOL SCPIsTextInput(id delegate) {
-    return [delegate conformsToProtocol:@protocol(UITextInput)] && [delegate respondsToSelector:@selector(selectedTextRange)];
+    return [delegate conformsToProtocol:@protocol(UITextInput)];
 }
 
 static NSString *SCPSelectedText(id delegate) {
@@ -195,12 +92,9 @@ static NSString *SCPSelectedText(id delegate) {
 }
 
 static void SCPReveal(id<UITextInput> delegate) {
-    Class fieldEditorClass = objc_getClass("UIFieldEditor");
-    if ([fieldEditorClass respondsToSelector:@selector(sharedFieldEditor)]) {
-        UIFieldEditor *editor = [fieldEditorClass sharedFieldEditor];
-        if ([editor respondsToSelector:@selector(revealSelection)]) [editor revealSelection];
-        else if ([editor respondsToSelector:@selector(scrollSelectionToVisible:)]) [editor scrollSelectionToVisible:YES];
-    }
+    UIFieldEditor *editor = [%c(UIFieldEditor) sharedFieldEditor];
+    if ([editor respondsToSelector:@selector(revealSelection)]) [editor revealSelection];
+    else if ([editor respondsToSelector:@selector(scrollSelectionToVisible:)]) [editor scrollSelectionToVisible:YES];
     if ([(id)delegate respondsToSelector:@selector(scrollSelectionToVisible:)]) {
         [(id)delegate scrollSelectionToVisible:YES];
     } else if ([(id)delegate isKindOfClass:[UITextView class]]) {
@@ -280,11 +174,6 @@ static UITextRange *SCPDeleteWordRange(id<UITextInput> delegate) {
     return [delegate textRangeFromPosition:position toPosition:caret];
 }
 
-static void SCPDeleteBackward(UIKeyboardImpl *impl, id delegate) {
-    if ([impl respondsToSelector:@selector(deleteBackward)]) [impl deleteBackward];
-    else if ([delegate respondsToSelector:@selector(deleteBackward)]) [delegate deleteBackward];
-}
-
 // Insert through the keyboard so it (and kbd's input context) stays in sync with the document.
 static void SCPInsertText(UIKeyboardImpl *impl, id delegate, NSString *text) {
     if (!text.length) return;
@@ -302,10 +191,22 @@ static BOOL SCPCanPerform(id delegate, SEL action) {
 static void SCPMoveCaret(id delegate, UITextLayoutDirection direction) {
     if (SCPIsWebView(delegate)) {
         switch (direction) {
-            case UITextLayoutDirectionRight: SCPWebMove(delegate, @"moveRight", @selector(_moveRight:withHistory:)); break;
-            case UITextLayoutDirectionLeft:  SCPWebMove(delegate, @"moveLeft", @selector(_moveLeft:withHistory:)); break;
-            case UITextLayoutDirectionUp:    SCPWebMove(delegate, @"moveUp", @selector(_moveUp:withHistory:)); break;
-            case UITextLayoutDirectionDown:  SCPWebMove(delegate, @"moveDown", @selector(_moveDown:withHistory:)); break;
+            case UITextLayoutDirectionRight: {
+                SCPWebMove(delegate, @"moveRight", @selector(_moveRight:withHistory:), ^{ [delegate _moveRight:NO withHistory:nil]; });
+                break;
+            }
+            case UITextLayoutDirectionLeft: {
+                SCPWebMove(delegate, @"moveLeft", @selector(_moveLeft:withHistory:), ^{ [delegate _moveLeft:NO withHistory:nil]; });
+                break;
+            }
+            case UITextLayoutDirectionUp: {
+                SCPWebMove(delegate, @"moveUp", @selector(_moveUp:withHistory:), ^{ [delegate _moveUp:NO withHistory:nil]; });
+                break;
+            }
+            case UITextLayoutDirectionDown: {
+                SCPWebMove(delegate, @"moveDown", @selector(_moveDown:withHistory:), ^{ [delegate _moveDown:NO withHistory:nil]; });
+                break;
+            }
         }
         return;
     }
@@ -323,8 +224,8 @@ static void SCPMoveCaret(id delegate, UITextLayoutDirection direction) {
 
 static void SCPMoveToLineBoundary(id delegate, BOOL toEnd) {
     if (SCPIsWebView(delegate)) {
-        if (toEnd) SCPWebMove(delegate, @"moveToEndOfLine", @selector(_moveToEndOfLine:withHistory:));
-        else SCPWebMove(delegate, @"moveToBeginningOfLine", @selector(_moveToStartOfLine:withHistory:));
+        if (toEnd) SCPWebMove(delegate, @"moveToEndOfLine", @selector(_moveToEndOfLine:withHistory:), ^{ [delegate _moveToEndOfLine:NO withHistory:nil]; });
+        else SCPWebMove(delegate, @"moveToBeginningOfLine", @selector(_moveToStartOfLine:withHistory:), ^{ [delegate _moveToStartOfLine:NO withHistory:nil]; });
         return;
     }
     if (!SCPIsTextInput(delegate)) return;
@@ -336,8 +237,8 @@ static void SCPMoveToLineBoundary(id delegate, BOOL toEnd) {
 
 static void SCPMoveToDocumentBoundary(id delegate, BOOL toEnd) {
     if (SCPIsWebView(delegate)) {
-        if (toEnd) SCPWebMove(delegate, @"moveToEndOfDocument", @selector(_moveToEndOfDocument:withHistory:));
-        else SCPWebMove(delegate, @"moveToBeginningOfDocument", @selector(_moveToStartOfDocument:withHistory:));
+        if (toEnd) SCPWebMove(delegate, @"moveToEndOfDocument", @selector(_moveToEndOfDocument:withHistory:), ^{ [delegate _moveToEndOfDocument:NO withHistory:nil]; });
+        else SCPWebMove(delegate, @"moveToBeginningOfDocument", @selector(_moveToStartOfDocument:withHistory:), ^{ [delegate _moveToStartOfDocument:NO withHistory:nil]; });
         return;
     }
     if (!SCPIsTextInput(delegate)) return;
@@ -346,8 +247,8 @@ static void SCPMoveToDocumentBoundary(id delegate, BOOL toEnd) {
 
 static void SCPMoveByWord(id delegate, BOOL forward) {
     if (SCPIsWebView(delegate)) {
-        if (forward) SCPWebMove(delegate, @"moveWordForward", @selector(_moveToEndOfWord:withHistory:));
-        else SCPWebMove(delegate, @"moveWordBackward", @selector(_moveToStartOfWord:withHistory:));
+        if (forward) SCPWebMove(delegate, @"moveWordForward", @selector(_moveToEndOfWord:withHistory:), ^{ [delegate _moveToEndOfWord:NO withHistory:nil]; });
+        else SCPWebMove(delegate, @"moveWordBackward", @selector(_moveToStartOfWord:withHistory:), ^{ [delegate _moveToStartOfWord:NO withHistory:nil]; });
         return;
     }
     if (!SCPIsTextInput(delegate)) return;
@@ -394,26 +295,22 @@ static void SCPPerform(SCPAction action) {
         case SCPActionCopy: {
             BOOL cut = action == SCPActionCut;
             if (!SCPEnsureSelection(delegate)) break;
-            SEL sel = cut ? @selector(cut:) : @selector(copy:);
-            if (SCPCanPerform(delegate, sel)) {
-                ((void (*)(id, SEL, id))objc_msgSend)(delegate, sel, nil);
+            if (SCPCanPerform(delegate, cut ? @selector(cut:) : @selector(copy:))) {
+                if (cut) [delegate cut:nil];
+                else [delegate copy:nil];
             } else {
                 NSString *text = SCPSelectedText(delegate);
                 if (!text.length) break;
                 [UIPasteboard generalPasteboard].string = text;
-                if (cut) SCPDeleteBackward(impl, delegate);
+                if (cut) [impl deleteBackward];
             }
             break;
         }
         case SCPActionPaste: {
             UIPasteboard *pasteboard = [UIPasteboard generalPasteboard];
-            // Text is inserted as plain text through the keyboard, followed by a space so the
-            // next word can be typed straight away. paste: is avoided for text because on
-            // iOS 16+ it can finish asynchronously, which would put the space before the paste.
+            // Text is inserted as plain text through the keyboard; paste: is only used for images.
             NSString *text = pasteboard.hasStrings ? pasteboard.string : nil;
             if (text.length) {
-                unichar last = [text characterAtIndex:text.length - 1];
-                if (![[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:last]) text = [text stringByAppendingString:@" "];
                 SCPInsertText(impl, delegate, text);
             } else if (pasteboard.hasImages && SCPCanPerform(delegate, @selector(paste:))) {
                 [delegate paste:nil];
@@ -471,18 +368,18 @@ static void SCPPerform(SCPAction action) {
             if (web) {
                 if (SCPWebCommand(delegate, @"deleteWordBackward")) break;
                 if ([delegate respondsToSelector:@selector(selectWordBackward)]) [delegate selectWordBackward];
-                SCPDeleteBackward(impl, delegate);
+                [impl deleteBackward];
                 break;
             }
             if (SCPIsTextInput(delegate) && ![delegate selectedTextRange].isEmpty) {
-                SCPDeleteBackward(impl, delegate);
+                [impl deleteBackward];
                 break;
             }
             if (SCPIsTextInput(delegate)) {
                 UITextRange *range = SCPDeleteWordRange(delegate);
                 if (!range) break;
                 [delegate setSelectedTextRange:range];
-                SCPDeleteBackward(impl, delegate);
+                [impl deleteBackward];
             }
             break;
         case SCPActionNone:
@@ -524,11 +421,7 @@ static void SCPPerform(SCPAction action) {
 
     // Turn the touch-up into a cancel: the keyboard cleans up the touch (highlight, popups)
     // and returns the execution context, but nothing reaches the input manager.
-    Class touchStateClass = objc_getClass("UIKBTouchState");
-    UIKBTouchState *cancelled = nil;
-    if ([touchStateClass respondsToSelector:@selector(touchStateForTouchUUID:withTimestamp:phase:location:pathIndex:inView:)]) {
-        cancelled = [touchStateClass touchStateForTouchUUID:uuid withTimestamp:touch.timestamp phase:UITouchPhaseCancelled location:[touch locationInView:self] pathIndex:(unsigned char)touch.pathIndex inView:self];
-    }
+    UIKBTouchState *cancelled = [%c(UIKBTouchState) touchStateForTouchUUID:uuid withTimestamp:touch.timestamp phase:UITouchPhaseCancelled location:[touch locationInView:self] pathIndex:(unsigned char)touch.pathIndex inView:self];
     [self touchCancelled:cancelled ?: touch executionContext:context];
 
     // Edit the text once the keyboard has finished this task.
